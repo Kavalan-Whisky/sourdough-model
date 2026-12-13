@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>酸種發酵模型 Sourdough Model｜酵種活性、膨脹曲線與烘焙排程</title>
+<style>
+:root{--bg:#171208;--panel:#241a0e;--panel2:#322412;--ink:#f7ecd9;--mut:#c2ab87;--acc:#ffb454;--acc2:#d98e4a;--bad:#ff7a6b;--line:#4a371c}
+*{box-sizing:border-box}html,body{margin:0;padding:0}
+body{background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,"PingFang TC","Microsoft JhengHei",sans-serif;line-height:1.55}
+header{padding:20px 16px 6px;max-width:1180px;margin:0 auto}
+h1{font-size:clamp(22px,4.5vw,34px);margin:0 0 4px}.sub{color:var(--mut);margin:0 0 6px;font-size:15px}
+main{max-width:1180px;margin:0 auto;padding:10px 16px 24px;display:grid;grid-template-columns:1fr;gap:14px}
+@media(min-width:920px){main{grid-template-columns:minmax(0,1fr) 330px}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px}
+canvas{display:block;width:100%;height:auto;border-radius:10px;background:#1d1409}
+#chart{aspect-ratio:16/9}
+.legend{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:13px;color:var(--mut);margin-top:8px}
+label.ctl{display:block;font-size:14px;color:var(--mut);margin:12px 0 2px}
+label.ctl b{color:var(--ink);float:right;font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--acc);height:32px}
+select{width:100%;background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:9px;padding:10px;font-size:15px;min-height:44px;margin-top:4px}
+.stats{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-top:10px}
+@media(min-width:640px){.stats{grid-template-columns:repeat(4,1fr)}}
+.stat{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:9px 11px}
+.stat .k{font-size:12px;color:var(--mut)}.stat .v{font-size:18px;font-weight:700;font-variant-numeric:tabular-nums}
+table{width:100%;border-collapse:collapse;font-size:14.5px;margin-top:8px}
+th,td{padding:7px 4px;border-bottom:1px solid var(--line);text-align:left;font-variant-numeric:tabular-nums}
+.note{font-size:13px;color:var(--mut)}footer{max-width:1180px;margin:0 auto;padding:0 16px 28px;color:var(--mut);font-size:13px}
+h2{font-size:18px;margin:16px 0 2px}
+</style>
+</head>
+<body>
+<header>
+<h1>🍞 酸種發酵模型</h1>
+<p class="sub">Sourdough Model — 以溫度活性（Q10 近似）、餵養比例與麵粉種類預測酵種膨脹曲線（logistic）、峰值時間與基礎發酵（bulk）窗口，並由目標出爐時間反推完整排程，含冰箱冷藏延緩（retard）換算。</p>
+</header>
+<main>
+<section class="card">
+<canvas id="chart" width="900" height="506" aria-label="酵種膨脹曲線圖"></canvas>
+<div class="legend"><span style="color:#ffb454">— 酵種體積（倍）</span><span style="color:#8fd05f">▮ 基礎發酵建議窗口</span><span>┆ 酵種峰值</span></div>
+<div class="stats">
+<div class="stat"><div class="k">酵種峰值時間</div><div class="v" id="stPeak">—</div></div>
+<div class="stat"><div class="k">峰值膨脹倍數</div><div class="v" id="stRise">—</div></div>
+<div class="stat"><div class="k">基礎發酵窗口（+40%～+75%）</div><div class="v" id="stBulk">—</div></div>
+<div class="stat"><div class="k">冷藏等效發酵</div><div class="v" id="stRetard">—</div></div>
+</div>
+<h2>⏰ 反推排程（由出爐時間往回算）</h2>
+<div id="schedule"></div>
+<p class="note" id="advice"></p>
+</section>
+<aside class="card">
+<label class="ctl">室溫／發酵溫度（°C）<b id="vTemp"></b></label>
+<input type="range" id="rngTemp" min="4" max="36" step="0.5" value="24">
+<label class="ctl">酵種餵養比例（酵種：粉：水）</label>
+<select id="selRatio">
+<option value="1">1 : 1 : 1（快速）</option>
+<option value="2">1 : 2 : 2</option>
+<option value="3">1 : 3 : 3</option>
+<option value="5" selected>1 : 5 : 5（常用）</option>
+<option value="10">1 : 10 : 10（隔夜）</option>
+</select>
+<label class="ctl">麵粉種類</label>
+<select id="selFlour">
+<option value="white" selected>中筋／白麵粉</option>
+<option value="bread">高筋麵粉</option>
+<option value="wholewheat">全麥麵粉</option>
+<option value="rye">裸麥（黑麥）粉</option>
+<option value="spelt">斯佩爾特小麥</option>
+</select>
+<label class="ctl">麵團含水量 Hydration<b id="vHyd"></b></label>
+<input type="range" id="rngHyd" min="55" max="95" step="1" value="75">
+<label class="ctl">酵種用量（佔麵粉 %）<b id="vStarter"></b></label>
+<input type="range" id="rngStarter" min="5" max="40" step="1" value="20">
+<label class="ctl">冰箱溫度（°C）<b id="vFridge"></b></label>
+<input type="range" id="rngFridge" min="2" max="10" step="0.5" value="4">
+<label class="ctl">冷藏延緩時數（0＝室溫後發）<b id="vRetardH"></b></label>
+<input type="range" id="rngRetard" min="0" max="36" step="1" value="12">
+<label class="ctl">目標出爐時刻<b id="vBake"></b></label>
+<input type="range" id="rngBake" min="0" max="23.5" step="0.5" value="9">
+<p class="note"><b>模型說明（近似）：</b>酵母與乳酸菌活性以 Q10≈2.3 的溫度因子近似（以 24°C 為基準 1.0），35°C 以上加入熱抑制、活性反轉下降；接菌量（inoculation）以冪次 0.45 影響速率；全麥／裸麥因營養與酵素較多而較快、但麩質較弱、最大膨脹較低；含水量越高發酵略快。膨脹曲線為 logistic 函數，峰值後以指數衰減模擬塌陷。冷藏換算：等效室溫發酵時數 = 冷藏時數 × 活性(冰箱溫)/活性(24°C)。</p>
+<p class="note"><b>判讀：</b>酵種在峰值附近（圓頂、氣泡密布、未塌陷）使用最佳；基礎發酵通常在體積增加約 40–75% 時整形（冷藏延緩者取下限）；冷藏不是停止發酵，只是變慢。</p>
+</aside>
+</main>
+<footer><p>免責聲明：本模型為教育用途的近似估算。真實麵團受酵種菌相、麵粉批次、水質、鹽量與實際溫度分布影響很大，預測時間可能偏差數小時；請以麵團狀態（體積、氣泡、彈性、香氣）為準，時間僅供排程參考。食品安全請依一般食品衛生原則處理。</p></footer>
+<script>
+"use strict";
+const clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
+
+/* ---------- model ---------- */
+const FLOURS={
+  white:{label:"中筋／白麵粉",factor:1.00,maxRise:2.4},
+  bread:{label:"高筋麵粉",factor:0.95,maxRise:2.6},
+  wholewheat:{label:"全麥麵粉",factor:1.30,maxRise:2.0},
+  rye:{label:"裸麥（黑麥）粉",factor:1.45,maxRise:1.7},
+  spelt:{label:"斯佩爾特小麥",factor:1.15,maxRise:2.1}
+};
+const DEFAULTS={temp:24,ratio:5,flour:"white",hydration:75,starterPct:20,
+  fridgeTemp:4,retardHours:12,bakeHour:9};
+/* microbial activity vs temperature: Q10 ~ 2.3, heat inhibition above ~37C */
+function activity(temp){
+  const q=Math.pow(2.3,(temp-24)/10);
+  const heat=1/(1+Math.exp((temp-37)/1.5));
+  return q*heat/(1/(1+Math.exp(-13/1.5))); /* normalised: activity(24)=1 */
+}
+function hydrationFactor(hyd){return 0.7+0.003*hyd;} /* 100% -> 1.0 */
+/* starter inoculation fraction for a 1:r:r feeding */
+function inoculation(ratio){return 1/(1+2*ratio);}
+/* peak time (hours) for given inoculation fraction & conditions.
+   Calibrated: 24C, white flour, 1:1:1 -> ~4.5h; 1:5:5 -> ~8h. */
+function peakTimeFor(inoc,temp,flourKey,hydration){
+  const f=FLOURS[flourKey]||FLOURS.white;
+  const rate=activity(temp)*f.factor*Math.pow(inoc/0.2,0.45)*
+    hydrationFactor(hydration)/hydrationFactor(100);
+  return 5.67/rate;
+}
+function starterPeak(p){
+  p={...DEFAULTS,...p};
+  return peakTimeFor(inoculation(p.ratio),p.temp,p.flour,100);
+}
+/* dough inoculation: starterPct of flour weight, total = flour+water+starter */
+function doughInoculation(p){
+  return p.starterPct/(100+p.hydration+p.starterPct);
+}
+function doughPeak(p){
+  p={...DEFAULTS,...p};
+  return peakTimeFor(doughInoculation(p),p.temp,p.flour,p.hydration);
+}
+/* logistic rise fraction (0..1 of max), normalised to 0 at t=0,
+   with exponential collapse after the peak. */
+function riseFraction(t,tPeak){
+  if(t<=0)return 0;
+  const t50=0.58*tPeak,s=0.18*tPeak;
+  const f=x=>1/(1+Math.exp(-(x-t50)/s));
+  let frac=(f(t)-f(0))/(1-f(0));
+  if(t>tPeak)frac*=Math.exp(-(t-tPeak)/(1.2*tPeak));
+  return clamp(frac,0,1);
+}
+function maxRise(p){
+  p={...DEFAULTS,...p};
+  const f=FLOURS[p.flour]||FLOURS.white;
+  /* higher hydration -> slightly more expansion */
+  return f.maxRise*(0.9+0.0015*p.hydration);
+}
+function volumeAt(t,p){
+  p={...DEFAULTS,...p};
+  return 1+(maxRise(p)-1)*riseFraction(t,starterPeak(p));
+}
+/* time for dough volume to increase by `gain` (e.g. 0.5 = +50%),
+   analytic inverse of the logistic (pre-collapse branch). */
+function timeToGain(gain,p){
+  p={...DEFAULTS,...p};
+  const tPeak=doughPeak(p),t50=0.58*tPeak,s=0.18*tPeak;
+  const f0=1/(1+Math.exp(t50/s));
+  const frac=clamp(gain/(maxRise(p)-1),0.001,0.98);
+  const f=f0+frac*(1-f0);
+  return t50+s*Math.log(f/(1-f));
+}
+function bulkWindow(p){
+  return {start:timeToGain(0.40,p),end:timeToGain(0.75,p),
+          mid:timeToGain(0.55,p)};
+}
+/* equivalent hours at 24C for `hours` at `temp` */
+function equivalentHours(hours,temp){
+  return hours*activity(temp)/activity(24);
+}
+function predict(p){
+  p={...DEFAULTS,...p};
+  const tPeak=starterPeak(p),bulk=bulkWindow(p);
+  const curve=[];
+  const tMax=Math.max(12,tPeak*1.8);
+  for(let t=0;t<=tMax;t+=tMax/120)curve.push({t,volume:volumeAt(t,p)});
+  let peakVolume=0,peakAt=0;
+  for(const c of curve)if(c.volume>peakVolume){peakVolume=c.volume;peakAt=c.t;}
+  return {params:p,tPeak,bulk,maxRise:maxRise(p),curve,peakVolume,peakAt,
+    retardEquiv:equivalentHours(p.retardHours,p.fridgeTemp)};
+}
+/* backwards schedule from bake-out time (clock hour 0..24) */
+function schedule(p){
+  p={...DEFAULTS,...p};
+  const pred=predict(p);
+  const bakeDur=0.75,shapeDur=0.25,mixDur=0.75;
+  const proofDur=p.retardHours>0?p.retardHours:1.5;
+  const bulkDur=p.retardHours>0?pred.bulk.start:pred.bulk.mid;
+  const steps=[
+    {name:"餵養酵種（1:"+p.ratio+":"+p.ratio+"）",dur:pred.tPeak},
+    {name:"水合＋混合麵團",dur:mixDur},
+    {name:"基礎發酵 Bulk（至約 +"+(p.retardHours>0?40:55)+"%）",dur:bulkDur},
+    {name:"整形入籃",dur:shapeDur},
+    {name:p.retardHours>0?"冰箱冷藏延緩（"+p.fridgeTemp+"°C）":"室溫後發",dur:proofDur},
+    {name:"烘焙（預熱烤箱請提前）",dur:bakeDur}
+  ];
+  const total=steps.reduce((a,s)=>a+s.dur,0);
+  let cursor=p.bakeHour-total; /* hours relative to bake day 00:00, may be negative */
+  for(const s of steps){s.start=cursor;cursor+=s.dur;s.end=cursor;}
+  return {steps,total,bakeHour:p.bakeHour,prediction:pred};
+}
+function clockLabel(relHours){
+  const day=Math.floor(relHours/24);
+  const h=relHours-day*24;
+  const hh=Math.floor(h),mm=Math.round((h-hh)*60);
+  const clock=String(hh%24).padStart(2,"0")+":"+String(mm%60).padStart(2,"0");
+  if(day===0)return "出爐日 "+clock;
+  if(day===-1)return "前一天 "+clock;
+  if(day<-1)return "出爐前 "+(-day)+" 天 "+clock;
+  return "出爐後 "+day+" 天 "+clock;
+}
+
+/* ---------- UI ---------- */
+const state={params:{...DEFAULTS},result:null};
+const $=id=>document.getElementById(id);
+const canvas=$("chart");
+function ctx2d(){try{return canvas&&canvas.getContext?canvas.getContext("2d"):null;}catch(e){return null;}}
+const fmtH=h=>h>=10?h.toFixed(1)+" 小時":h.toFixed(1)+" 小時";
+
+function draw(pred){
+  const ctx=ctx2d(); if(!ctx)return;
+  const W=canvas.width,H=canvas.height,L=52,R=W-20,T=18,B=H-40,pw=R-L,ph=B-T;
+  const tMax=pred.curve[pred.curve.length-1].t;
+  const vMax=Math.max(1.6,pred.peakVolume*1.15);
+  ctx.clearRect(0,0,W,H);
+  ctx.strokeStyle="rgba(255,255,255,0.14)";ctx.fillStyle="#c2ab87";
+  ctx.font="13px system-ui";ctx.lineWidth=1;
+  for(let i=0;i<=4;i++){
+    const y=B-ph*i/4,v=1+(vMax-1)*i/4;
+    ctx.beginPath();ctx.moveTo(L,y);ctx.lineTo(R,y);ctx.stroke();
+    ctx.textAlign="right";ctx.fillText(v.toFixed(1)+"x",L-6,y+4);
+  }
+  ctx.textAlign="center";
+  const tick=Math.max(1,Math.round(tMax/8));
+  for(let t=0;t<=tMax;t+=tick)ctx.fillText(t+"h",L+pw*t/tMax,H-16);
+  /* bulk window band */
+  const bx1=L+pw*pred.bulk.start/tMax,bx2=L+pw*pred.bulk.end/tMax;
+  ctx.fillStyle="rgba(143,208,95,0.20)";
+  ctx.fillRect(bx1,T,Math.max(2,bx2-bx1),ph);
+  /* peak line */
+  const px=L+pw*pred.tPeak/tMax;
+  ctx.strokeStyle="rgba(255,255,255,0.55)";ctx.setLineDash([5,5]);
+  ctx.beginPath();ctx.moveTo(px,T);ctx.lineTo(px,B);ctx.stroke();ctx.setLineDash([]);
+  /* curve */
+  ctx.strokeStyle="#ffb454";ctx.lineWidth=3;ctx.beginPath();
+  pred.curve.forEach((c,i)=>{
+    const x=L+pw*c.t/tMax,y=B-ph*clamp((c.volume-1)/(vMax-1),0,1);
+    i===0?ctx.moveTo(x,y):ctx.lineTo(x,y);
+  });
+  ctx.stroke();
+}
+function refresh(){
+  const p=state.params;
+  $("vTemp").textContent=p.temp.toFixed(1)+" °C";
+  $("vHyd").textContent=p.hydration+"%";
+  $("vStarter").textContent=p.starterPct+"%";
+  $("vFridge").textContent=p.fridgeTemp.toFixed(1)+" °C";
+  $("vRetardH").textContent=p.retardHours+" 小時";
+  $("vBake").textContent=clockLabel(p.bakeHour).replace("出爐日 ","");
+  const pred=predict(p);state.result=pred;
+  draw(pred);
+  $("stPeak").textContent=fmtH(pred.tPeak);
+  $("stRise").textContent=pred.peakVolume.toFixed(2)+" 倍";
+  $("stBulk").textContent=pred.bulk.start.toFixed(1)+"–"+pred.bulk.end.toFixed(1)+" 小時";
+  $("stRetard").textContent=p.retardHours>0?
+    pred.retardEquiv.toFixed(1)+" 小時（24°C）":"未冷藏";
+  const sch=schedule(p);
+  let html="<table><tr><th>步驟</th><th>開始</th><th>時長</th></tr>";
+  for(const s of sch.steps)
+    html+="<tr><td>"+s.name+"</td><td>"+clockLabel(s.start)+"</td><td>"+
+      s.dur.toFixed(1)+" 小時</td></tr>";
+  html+="<tr><td><b>🍞 出爐</b></td><td><b>"+clockLabel(p.bakeHour)+
+    "</b></td><td>總計 "+sch.total.toFixed(1)+" 小時</td></tr></table>";
+  $("schedule").innerHTML=html;
+  $("advice").textContent=p.temp>=30?
+    "⚠️ 溫度偏高：發酵很快且易過發、酸味重，考慮降低酵種比例或移至較涼處。":
+    p.temp<=18?"🧊 溫度偏低：發酵緩慢，可提高餵養比例（較多酵種）或使用溫水拌麵。":
+    "✅ 溫度在常見舒適範圍；仍請以麵團體積與狀態判斷，不要只看時鐘。";
+  return pred;
+}
+const bind=(id,fn)=>$(id).addEventListener("input",e=>{fn(+e.target.value);refresh();});
+bind("rngTemp",v=>state.params.temp=v);
+bind("rngHyd",v=>state.params.hydration=v);
+bind("rngStarter",v=>state.params.starterPct=v);
+bind("rngFridge",v=>state.params.fridgeTemp=v);
+bind("rngRetard",v=>state.params.retardHours=v);
+bind("rngBake",v=>state.params.bakeHour=v);
+$("selRatio").addEventListener("change",e=>{state.params.ratio=+e.target.value;refresh();});
+$("selFlour").addEventListener("change",e=>{state.params.flour=e.target.value;refresh();});
+refresh();
+
+window.__app={FLOURS,DEFAULTS,activity,hydrationFactor,inoculation,peakTimeFor,
+  starterPeak,doughInoculation,doughPeak,riseFraction,maxRise,volumeAt,
+  timeToGain,bulkWindow,equivalentHours,predict,schedule,clockLabel,state,refresh};
+</script>
+</body>
+</html>
